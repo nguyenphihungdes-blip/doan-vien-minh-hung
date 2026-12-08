@@ -97,6 +97,8 @@ tr:nth-child(even) td{background:#f5f8fe}tr:nth-child(even) td.l{background:#f5f
 td.s-co{background:var(--okbg)!important;color:#047857;font-weight:900}
 td.s-vang{background:var(--badbg)!important;color:#b91c1c;font-weight:900}
 td.s-cho{background:var(--warnbg)!important;color:var(--warn);font-weight:900}
+td.s-mien{background:#dbe8fd!important;color:var(--navy);font-weight:800;font-size:11px}
+table.fee th{min-width:64px}table.fee td[data-act]:hover{outline:2px solid #12307a;outline-offset:-2px}
 td.tot{font-weight:900;color:var(--navy);background:#dbe8fd!important}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin:12px 0}
 .legend i{display:inline-block;width:18px;height:18px;border-radius:6px;vertical-align:-4px;margin-right:5px;text-align:center;font-style:normal;font-weight:900;font-size:11px;line-height:18px}
@@ -159,7 +161,9 @@ td.tot{font-weight:900;color:var(--navy);background:#dbe8fd!important}
 const CONFIG = {
   API_URL: "https://script.google.com/macros/s/AKfycbw-XrF6vF5SdZcIKaIzYB9TXgVWKpvk6UtiWdUQnS7qLd8Mw-8xTqbRx9-4BDpfA9ae/exec",            // Dán địa chỉ Web App của Apps Script vào đây (xem HUONG_DAN.md). Để trống = chế độ dùng thử.
   GOOGLE_CLIENT_ID: "788378161284-9k2a7i7t9ugkj7he8utopsaa55l0a5bf.apps.googleusercontent.com",   // Dán OAuth Client ID (Web) vào đây.
-  TEN_CHI_DOAN: "Chi đoàn Trường Tiểu học Minh Hưng"
+  TEN_CHI_DOAN: "Chi đoàn Trường Tiểu học Minh Hưng",
+  DOAN_PHI: 50000,          // đoàn phí mỗi người mỗi tháng (đồng)
+  DOAN_PHI_TU: "2026-12"    // tính từ tháng này
 };
 const SEED = {
  "members": [
@@ -966,7 +970,7 @@ function avatar(m, cls = "") {
 }
 
 /* ============ TRẠNG THÁI ============ */
-const S = { me: null, members: [], activities: [], regs: [], page: "tongquan", month: TODAY.slice(0, 7), selAct: null, busy: 0, token: sessionStorage.getItem("dv_token") || "" };
+const S = { me: null, members: [], activities: [], regs: [], fees: [], page: "tongquan", month: TODAY.slice(0, 7), selAct: null, busy: 0, token: sessionStorage.getItem("dv_token") || "" };
 const isAdmin = () => !!(S.me && S.me.admin);
 const memById = id => S.members.find(m => m.id === id);
 const actById = id => S.activities.find(a => a.id === id);
@@ -982,12 +986,13 @@ const demoDB = {
   reset() { const d = JSON.parse(JSON.stringify(SEED)); this.save(d); return d; }
 };
 const demoApi = {
-  bootstrap(p) { const d = demoDB.load(); const me = d.members.find(m => m.id === p.memId); return { me, members: d.members, activities: d.activities, regs: d.regs }; },
+  bootstrap(p) { const d = demoDB.load(); const me = d.members.find(m => m.id === p.memId); return { me, members: d.members, activities: d.activities, regs: d.regs, fees: (d.fees || []).filter(f => me && (me.admin || f.memId === me.id)) }; },
+  setFee({ items }, me) { if (!me.admin) throw new Error("Không có quyền"); const d = demoDB.load(); d.fees = d.fees || []; for (const it of items || []) { d.fees = d.fees.filter(f => !(f.memId === it.memId && f.thang === it.thang)); if (it.st === "paid" || it.st === "exempt") d.fees.push({ memId: it.memId, thang: it.thang, st: it.st, ngay: TODAY }); } demoDB.save(d); },
   register({ actId }, me) { const d = demoDB.load(); const a = d.activities.find(x => x.id === actId); if (!a || a.dangKy !== "mo") throw new Error("Hoạt động này đã đóng đăng ký"); if (!d.regs.find(r => r.actId === actId && r.memId === me.id)) d.regs.push({ actId, memId: me.id, at: new Date().toISOString(), att: "" }); demoDB.save(d); },
   unregister({ actId }, me) { const d = demoDB.load(); const r = d.regs.find(r => r.actId === actId && r.memId === me.id); if (r && r.att) throw new Error("Đã điểm danh, không hủy được"); d.regs = d.regs.filter(r => !(r.actId === actId && r.memId === me.id)); demoDB.save(d); },
   saveProfile({ member }, me) { const d = demoDB.load(); const i = d.members.findIndex(m => m.id === member.id); if (i < 0) throw new Error("Không tìm thấy đoàn viên"); if (!me.admin && member.id !== me.id) throw new Error("Không có quyền"); const old = d.members[i]; const keep = me.admin ? {} : { email: old.email, chucVu: old.chucVu, nhom: old.nhom, trangThai: old.trangThai, admin: old.admin }; d.members[i] = { ...old, ...member, ...keep }; demoDB.save(d); },
   addMember({ member }, me) { if (!me.admin) throw new Error("Không có quyền"); const d = demoDB.load(); d.members.push({ ...member, id: uid("dv") }); demoDB.save(d); },
-  deleteMember({ id }, me) { if (!me.admin) throw new Error("Không có quyền"); const d = demoDB.load(); d.members = d.members.filter(m => m.id !== id); d.regs = d.regs.filter(r => r.memId !== id); demoDB.save(d); },
+  deleteMember({ id }, me) { if (!me.admin) throw new Error("Không có quyền"); const d = demoDB.load(); d.members = d.members.filter(m => m.id !== id); d.regs = d.regs.filter(r => r.memId !== id); d.fees = (d.fees || []).filter(f => f.memId !== id); demoDB.save(d); },
   saveActivity({ activity, participants }, me) { if (!me.admin) throw new Error("Không có quyền"); const d = demoDB.load(); const a = { ...activity, ngayTam: false }; if (a.id) { const i = d.activities.findIndex(x => x.id === a.id); d.activities[i] = { ...d.activities[i], ...a }; } else { a.id = uid("hd"); d.activities.push(a); }
     if (Array.isArray(participants)) { participants.forEach(mid => { if (!d.regs.find(r => r.actId === a.id && r.memId === mid)) d.regs.push({ actId: a.id, memId: mid, at: new Date().toISOString(), att: "" }); }); d.regs = d.regs.filter(r => r.actId !== a.id || participants.includes(r.memId) || r.att); } demoDB.save(d); },
   deleteActivity({ id }, me) { if (!me.admin) throw new Error("Không có quyền"); const d = demoDB.load(); d.activities = d.activities.filter(a => a.id !== id); d.regs = d.regs.filter(r => r.actId !== id); demoDB.save(d); },
@@ -1007,7 +1012,7 @@ function paintBusy() { let el = $("#ld"); if (S.busy > 0 && !el) { el = document
 async function refresh(first) {
   const d = await call("bootstrap", DEMO ? { memId: S.demoMemId } : { claimId: S.claimId || "" });
   S.claimId = "";
-  S.members = d.members; S.activities = d.activities.slice().sort(sortAct); S.regs = d.regs; S.me = d.me;
+  S.members = d.members; S.activities = d.activities.slice().sort(sortAct); S.regs = d.regs; S.fees = d.fees || []; S.me = d.me;
   if (first && !S.selAct) S.selAct = null;
 }
 async function act(action, payload, okMsg) {
@@ -1061,12 +1066,12 @@ function mountGoogle() {
 }
 
 /* ============ KHUNG TRANG ============ */
-const PAGES = [["tongquan", "Tổng quan"], ["hoatdong", "Hoạt động"], ["diemdanh", "Điểm danh", true], ["baocao", "Báo cáo"], ["doanvien", "Đoàn viên"], ["hoso", "Hồ sơ"]];
+const PAGES = [["tongquan", "Tổng quan"], ["hoatdong", "Hoạt động"], ["diemdanh", "Điểm danh", true], ["baocao", "Báo cáo"], ["doanphi", "Đoàn phí"], ["doanvien", "Đoàn viên"], ["hoso", "Hồ sơ"]];
 function render() {
   const app = $("#app");
   if (!S.me) { app.innerHTML = `<div class="shell">${loginView()}</div>`; if (!DEMO) mountGoogle(); return; }
   const nav = PAGES.filter(p => !p[2] || isAdmin()).map(([k, t]) => `<button data-act="nav" data-p="${k}" class="${S.page === k ? "on" : ""}">${t}</button>`).join("");
-  const body = { tongquan: pgOverview, hoatdong: pgActivities, diemdanh: pgAttendance, baocao: pgReport, doanvien: pgPeople, hoso: pgProfile }[S.page]();
+  const body = { tongquan: pgOverview, hoatdong: pgActivities, diemdanh: pgAttendance, baocao: pgReport, doanphi: pgFees, doanvien: pgPeople, hoso: pgProfile }[S.page]();
   app.innerHTML = `<div class="shell"><div class="topbar"><div class="brand"><i>ĐV</i>Đoàn viên</div><nav>${nav}</nav>
     <button class="me" data-act="menu">${avatar(S.me)}<b>${esc(lastName(S.me.hoTen))}${isAdmin() ? " · QT" : ""}</b></button></div>${body}</div>`;
 }
@@ -1078,6 +1083,13 @@ const actsOfMonth = k => S.activities.filter(a => mkey(a.ngay) === k).sort(sortA
 const attCount = (memId, acts) => acts.filter(a => (regOf(a.id, memId) || {}).att === "co").length;
 
 /* ============ TỔNG QUAN ============ */
+function feeMeter(k) {
+  if (k < CONFIG.DOAN_PHI_TU) return "";
+  const list = activeMembers(); let paid = 0, due = 0;
+  if (isAdmin()) { list.forEach(m => { const f = feeOf(m.id, k); if (!(f && f.st === "exempt")) due++; if (f && f.st === "paid") paid++; }); return `<div class="meter"><div class="row"><b>Đoàn phí ${mlabel(k).toLowerCase()}</b><span class="sp"></span><b>${paid}/${due}</b></div><div class="bar"><i style="width:${due ? paid / due * 100 : 0}%"></i></div></div>`; }
+  const f = feeOf(S.me.id, k); const txt = f ? (f.st === "paid" ? "Đã nộp" : "Được miễn") : "Chưa nộp (" + money(CONFIG.DOAN_PHI) + ")";
+  return `<div class="meter"><div class="row"><b>Đoàn phí ${mlabel(k).toLowerCase()}</b><span class="sp"></span><b style="color:${f ? "#047857" : "#b91c1c"}">${txt}</b></div><div class="bar"><i style="width:${f ? 100 : 0}%"></i></div></div>`;
+}
 function pgOverview() {
   const k = TODAY.slice(0, 7), acts = actsOfMonth(k), am = activeMembers();
   const mine = attCount(S.me.id, acts);
@@ -1094,7 +1106,8 @@ function pgOverview() {
   const pendingAtt = S.regs.filter(r => !r.att && (actById(r.actId) || { ngay: "9" }).ngay < TODAY && !(actById(r.actId) || {}).ngayTam).length;
   return `<h1>Xin chào, <b>${esc(lastName(S.me.hoTen))}</b></h1><div class="sub">${esc(CONFIG.TEN_CHI_DOAN)} · ${mlabel(k)}</div>
   <div class="pills"><div class="meter"><div class="row"><b>Hồ sơ hoàn thiện</b><span class="sp"></span><b>${pct}%</b></div><div class="bar"><i style="width:${pct}%"></i></div></div>
-    <div class="meter"><div class="row"><b>Bạn tham gia tháng này</b><span class="sp"></span><b>${mine}/${acts.length}</b></div><div class="bar"><i style="width:${acts.length ? mine / acts.length * 100 : 0}%"></i></div></div></div>
+    <div class="meter"><div class="row"><b>Bạn tham gia tháng này</b><span class="sp"></span><b>${mine}/${acts.length}</b></div><div class="bar"><i style="width:${acts.length ? mine / acts.length * 100 : 0}%"></i></div></div>
+    ${feeMeter(k)}</div>
   <div class="grid g4" style="margin-bottom:16px">
     <div class="card"><div class="stat">${am.length}<small>đoàn viên</small></div><div class="sub">đang sinh hoạt</div></div>
     <div class="card"><div class="stat">${acts.length}<small>hoạt động</small></div><div class="sub">trong ${mlabel(k).toLowerCase()}</div></div>
@@ -1186,6 +1199,64 @@ function pgReport() {
   ${acts.length ? `<div class="tablewrap"><table><thead><tr><th class="l">Họ và tên</th>${head}<th>Số lần<br>có mặt</th><th>Tỉ lệ</th></tr></thead><tbody>${rows}${foot}</tbody></table></div>` : `<div class="empty">Tháng này chưa có hoạt động.</div>`}</div>`;
 }
 
+
+/* ============ ĐOÀN PHÍ ============ */
+const money = n => (n || 0).toLocaleString("vi-VN") + "đ";
+const addMonth = (k, n) => { const [y, m] = k.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const feeOf = (memId, k) => S.fees.find(f => f.memId === memId && f.thang === k);
+function feeMonths() { // từ tháng bắt đầu đến tháng hiện tại + 3 tháng để nộp trước
+  const cur = TODAY.slice(0, 7), start = CONFIG.DOAN_PHI_TU, last = addMonth(cur < start ? start : cur, 3), out = [];
+  for (let k = start; k <= last; k = addMonth(k, 1)) out.push(k);
+  return out;
+}
+const feeDueMonths = () => feeMonths().filter(k => k <= TODAY.slice(0, 7));
+function feeSummary(memId) { // tổng hợp của 1 người
+  const due = feeDueMonths(); let paid = 0, owe = 0, exempt = 0;
+  feeMonths().forEach(k => { const f = feeOf(memId, k); if (f && f.st === "paid") paid++; });
+  due.forEach(k => { const f = feeOf(memId, k); if (f && f.st === "exempt") exempt++; else if (!(f && f.st === "paid")) owe++; });
+  return { paid, owe, exempt, paidMoney: paid * CONFIG.DOAN_PHI, oweMoney: owe * CONFIG.DOAN_PHI };
+}
+function feeCell(m, k) {
+  const f = feeOf(m.id, k), future = k > TODAY.slice(0, 7), adm = isAdmin();
+  const cls = f ? (f.st === "paid" ? "s-co" : "s-mien") : (future ? "" : "s-vang"), txt = f ? (f.st === "paid" ? "✓" : "Miễn") : (future ? "" : "✗");
+  return `<td class="${cls}" ${adm ? `data-act="feeCell" data-m="${m.id}" data-k="${k}" style="cursor:pointer"` : ""} title="${adm ? "Bấm để đổi: chưa nộp → đã nộp → miễn" : ""}">${txt}</td>`;
+}
+function pgFees() {
+  const months = feeMonths(), cur = TODAY.slice(0, 7), mems = activeMembers().concat(S.members.filter(m => m.trangThai === "Nghỉ thai sản"));
+  const money1 = CONFIG.DOAN_PHI;
+  const legend = `<div class="legend"><span><i style="background:var(--okbg);color:#047857">✓</i>Đã nộp</span><span><i style="background:var(--badbg);color:#b91c1c">✗</i>Chưa nộp</span><span><i style="background:#dbe8fd;color:var(--navy)">M</i>Miễn</span><span><i style="background:#fff;border:1px solid #d6e2f8"></i>Tháng chưa đến hạn</span></div>`;
+  const head = `<div class="toolbar"><h1 style="margin:0">Đoàn <b>phí</b></h1><span class="sp"></span><span class="chip blue">${money(money1)}/người/tháng · từ ${mlabel(CONFIG.DOAN_PHI_TU).toLowerCase()}</span></div>`;
+  if (!isAdmin()) {
+    const sm = feeSummary(S.me.id);
+    return head + `<div class="grid g3" style="margin-bottom:16px">
+      <div class="card"><div class="stat">${money(sm.paidMoney)}</div><div class="sub">bạn đã nộp (${sm.paid} tháng)</div></div>
+      <div class="card ${sm.owe ? "" : "dark"}"><div class="stat">${money(sm.oweMoney)}</div><div class="sub">${sm.owe ? `còn thiếu ${sm.owe} tháng` : "bạn đã nộp đủ"}</div></div>
+      <div class="card"><div class="stat">${sm.exempt}<small>tháng</small></div><div class="sub">được miễn</div></div></div>
+      <div class="card"><h2 style="margin-bottom:12px">Tình trạng từng tháng</h2><div class="list">${months.map(k => { const f = feeOf(S.me.id, k), future = k > cur;
+        const chip = f ? (f.st === "paid" ? `<span class="chip ok">Đã nộp${f.ngay ? " · " + fmt(f.ngay) : ""}</span>` : `<span class="chip blue">Miễn</span>`) : future ? `<span class="chip gray">Chưa đến hạn</span>` : `<span class="chip bad">Chưa nộp</span>`;
+        return `<div class="row" style="padding:10px 0;border-bottom:1px solid #e4ecfb"><b>${mlabel(k)}</b><span class="sp"></span>${f && f.st === "exempt" ? "" : `<span class="sub" style="margin-right:8px">${money(money1)}</span>`}${chip}</div>`; }).join("")}</div>
+        <p class="sub" style="margin:12px 0 0;font-size:12px">Đoàn phí do quản trị viên xác nhận khi nhận tiền. Nếu thấy chưa đúng, vui lòng báo Bí thư / Phó bí thư.</p></div>`;
+  }
+  const sums = mems.map(m => feeSummary(m.id));
+  const collectedAll = sums.reduce((a, x) => a + x.paidMoney, 0), oweAll = sums.reduce((a, x) => a + x.oweMoney, 0);
+  const paidCur = mems.filter(m => { const f = feeOf(m.id, cur); return f && f.st === "paid"; }).length;
+  const dueCur = mems.filter(m => { const f = feeOf(m.id, cur); return !(f && f.st === "exempt"); }).length;
+  const thead = `<tr><th class="l">Đoàn viên</th>${months.map(k => `<th ${k === cur ? 'style="background:#12307a"' : ""}>${mlabel(k).replace("Tháng ", "T")}</th>`).join("")}<th>Đã nộp</th><th>Còn thiếu</th></tr>`;
+  const rows = mems.map(m => { const sm = feeSummary(m.id); return `<tr><td class="l"><b>${esc(m.hoTen)}</b></td>${months.map(k => feeCell(m, k)).join("")}<td><b>${money(sm.paidMoney)}</b></td><td style="${sm.owe ? "color:#b91c1c;font-weight:800" : "color:#047857;font-weight:800"}">${sm.owe ? money(sm.oweMoney) : "—"}</td></tr>`; }).join("");
+  return head + `<div class="grid g3" style="margin-bottom:16px">
+    <div class="card"><div class="stat">${paidCur}<small>/${dueCur}</small></div><div class="sub">đã nộp ${mlabel(cur).toLowerCase()}</div></div>
+    <div class="card"><div class="stat">${money(collectedAll)}</div><div class="sub">tổng đã thu</div></div>
+    <div class="card dark"><div class="stat">${money(oweAll)}</div><div class="sub">tổng còn thiếu đến hết ${mlabel(cur).toLowerCase()}</div></div></div>
+    <div class="card"><div class="row wrap" style="margin-bottom:12px"><div style="flex:1;min-width:200px"><div class="note" style="margin:0">Bấm vào ô để đổi: chưa nộp → <b>đã nộp</b> → <b>miễn</b> → chưa nộp. Có thể bấm nhiều tháng để nộp trước / nộp bù.</div></div></div>${legend}
+    <div class="tablewrap"><table class="fee"><thead>${thead}</thead><tbody>${rows}</tbody></table></div></div>`;
+}
+async function feeToggle(memId, k) {
+  const f = feeOf(memId, k), nx = !f ? "paid" : f.st === "paid" ? "exempt" : "";
+  // cập nhật ngay trên giao diện, rồi ghi
+  S.fees = S.fees.filter(x => !(x.memId === memId && x.thang === k)); if (nx) S.fees.push({ memId, thang: k, st: nx, ngay: TODAY }); render();
+  try { await call("setFee", { items: [{ memId, thang: k, st: nx }] }); } catch (e) { toast(e.message, true); await refresh(); render(); }
+}
+
 /* ============ ĐOÀN VIÊN ============ */
 function pgPeople() {
   const cards = S.members.map(m => `<div class="card person">${avatar(m, "md")}<div style="min-width:0;flex:1"><h3>${esc(m.hoTen)}</h3><p><b>${esc(m.chucVu || "Đoàn viên")}</b>${m.trangThai !== "Hoạt động" ? ` · ${esc(m.trangThai)}` : ""}${m.nhom ? ` · ${esc(m.nhom)}` : ""}</p>
@@ -1229,11 +1300,12 @@ function resizePhoto(file) {
 function loadScript(src) { return new Promise((ok, no) => { if ([...document.scripts].some(s => s.src === src)) return ok(); const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("Không tải được thư viện Excel (cần internet)")); document.head.appendChild(s); }); }
 async function exportExcel() {
   try { await loadScript("https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"); } catch (e) { return toast(e.message, true); }
-  const blob = await buildWorkbook(S.month, S.members, actsOfMonth(S.month), S.regs, window.ExcelJS);
+  const blob = await buildWorkbook(S.month, S.members, actsOfMonth(S.month), S.regs, window.ExcelJS, S.fees);
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `Tong-hop-hoat-dong-${S.month}.xlsx`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   toast("Đã xuất file Excel");
 }
-async function buildWorkbook(month, members, acts, regs, ExcelJS) {
+async function buildWorkbook(month, members, acts, regs, ExcelJS, fees) {
+  fees = fees || [];
   const NAVY = "FF12307A", BLUE_L = "FFDBE8FD", BAND = "FFF3F7FE", LINE = "FFC9D6EE";
   const FONT = "Arial", wb = new ExcelJS.Workbook(); wb.creator = CONFIG.TEN_CHI_DOAN; wb.created = new Date();
   const thin = { style: "thin", color: { argb: LINE } }, border = { top: thin, left: thin, bottom: thin, right: thin };
@@ -1292,6 +1364,37 @@ async function buildWorkbook(month, members, acts, regs, ExcelJS) {
     row.getCell(5).fill = { type: "pattern", pattern: "solid", fgColor: { argb: BLUE_L } }; row.getCell(5).font = { name: FONT, bold: true, color: { argb: NAVY } }; row.height = Math.max(22, 16 * Math.max(1, list.length)); });
   [6, 30, 18, 15, 13, 70].forEach((w, i) => w3.getColumn(i + 1).width = w);
 
+  /* ---- Sheet 4: Đoàn phí ---- */
+  { const cur = TODAY.slice(0, 7), start = CONFIG.DOAN_PHI_TU, FEE = CONFIG.DOAN_PHI;
+    const ms = []; for (let k = start; k <= (cur < start ? start : cur); k = addMonth(k, 1)) ms.push(k);
+    const fOf = (mid, k) => fees.find(f => f.memId === mid && f.thang === k);
+    const w4 = wb.addWorksheet("Đoàn phí", { views: [{ state: "frozen", xSplit: 2, ySplit: 4, showGridLines: false }] });
+    const nc = 2 + ms.length + 2;
+    w4.mergeCells(1, 1, 1, nc); const t = w4.getCell(1, 1); t.value = `BẢNG THEO DÕI ĐOÀN PHÍ – ${mlabel(start).toUpperCase()} ĐẾN ${mlabel(ms[ms.length - 1]).toUpperCase()}`; t.font = { name: FONT, size: 16, bold: true, color: { argb: "FFFFFFFF" } }; t.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } }; t.alignment = { horizontal: "center", vertical: "middle" }; w4.getRow(1).height = 30;
+    w4.mergeCells(2, 1, 2, nc); const t2 = w4.getCell(2, 1); t2.value = `${CONFIG.TEN_CHI_DOAN.toUpperCase()}  ·  Mức đóng: ${FEE.toLocaleString("vi-VN")} đ/người/tháng  ·  ✓ Đã nộp   ✗ Chưa nộp   M Miễn`; t2.font = { name: FONT, bold: true, size: 11, color: { argb: NAVY } }; t2.fill = { type: "pattern", pattern: "solid", fgColor: { argb: BLUE_L } }; t2.alignment = { horizontal: "left", vertical: "middle" }; w4.getRow(2).height = 22; w4.getRow(3).height = 6;
+    ["STT", "Họ và tên", ...ms.map(k => mlabel(k)), "Đã nộp (đ)", "Còn thiếu (đ)"].forEach((h, i) => { const c = w4.getCell(4, i + 1); c.value = h; c.font = { name: FONT, bold: true, size: 10, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } }; c.alignment = { horizontal: "center", vertical: "middle", wrapText: true }; c.border = border; }); w4.getRow(4).height = 34;
+    const fl = c => ({ type: "pattern", pattern: "solid", fgColor: { argb: c } });
+    let totPaid = 0, totOwe = 0; const colPaid = ms.map(() => 0);
+    members.forEach((m, i) => {
+      const r = 5 + i, band = i % 2 ? BAND : "FFFFFFFF"; let paid = 0, owe = 0;
+      const a = w4.getCell(r, 1); a.value = i + 1; a.fill = fl(band); a.alignment = { horizontal: "center", vertical: "middle" }; a.border = border; a.font = { name: FONT, size: 11 };
+      const b = w4.getCell(r, 2); b.value = m.hoTen + (m.trangThai !== "Hoạt động" ? ` (${m.trangThai.toLowerCase()})` : ""); b.fill = fl(band); b.alignment = { horizontal: "left", vertical: "middle" }; b.border = border; b.font = { name: FONT, size: 11, bold: true };
+      ms.forEach((k, j) => { const f = fOf(m.id, k), c = w4.getCell(r, 3 + j);
+        if (f && f.st === "paid") { c.value = "✓"; c.fill = fl("FFD1FAE5"); c.font = { name: FONT, bold: true, size: 13, color: { argb: "FF047857" } }; paid++; colPaid[j]++; }
+        else if (f && f.st === "exempt") { c.value = "M"; c.fill = fl("FFDBE8FD"); c.font = { name: FONT, bold: true, size: 11, color: { argb: NAVY } }; }
+        else { c.value = "✗"; c.fill = fl("FFFEE2E2"); c.font = { name: FONT, bold: true, size: 13, color: { argb: "FFB91C1C" } }; owe++; }
+        c.alignment = { horizontal: "center", vertical: "middle" }; c.border = border; });
+      fees.filter(f => f.memId === m.id && f.st === "paid" && f.thang > ms[ms.length - 1]).forEach(() => paid++); // nộp trước các tháng sau
+      const p = w4.getCell(r, 3 + ms.length); p.value = paid * FEE; p.numFmt = '#,##0'; p.font = { name: FONT, bold: true, color: { argb: NAVY } }; p.fill = fl(BLUE_L); p.alignment = { horizontal: "right", vertical: "middle" }; p.border = border;
+      const o = w4.getCell(r, 4 + ms.length); o.value = owe * FEE; o.numFmt = '#,##0'; o.font = { name: FONT, bold: true, color: { argb: owe ? "FFB91C1C" : "FF047857" } }; o.fill = fl(owe ? "FFFEE2E2" : "FFD1FAE5"); o.alignment = { horizontal: "right", vertical: "middle" }; o.border = border;
+      totPaid += paid * FEE; totOwe += owe * FEE; w4.getRow(r).height = 22; });
+    const tr = 5 + members.length;
+    const lab = w4.getCell(tr, 2); lab.value = "Tổng cộng"; lab.font = { name: FONT, bold: true, color: { argb: NAVY } }; lab.fill = fl(BLUE_L); lab.border = border; lab.alignment = { horizontal: "left", vertical: "middle" }; w4.getCell(tr, 1).fill = fl(BLUE_L); w4.getCell(tr, 1).border = border;
+    ms.forEach((k, j) => { const c = w4.getCell(tr, 3 + j); c.value = colPaid[j] * FEE; c.numFmt = '#,##0'; c.font = { name: FONT, bold: true, color: { argb: NAVY } }; c.fill = fl(BLUE_L); c.alignment = { horizontal: "center", vertical: "middle" }; c.border = border; });
+    const tp = w4.getCell(tr, 3 + ms.length); tp.value = totPaid; tp.numFmt = '#,##0'; tp.font = { name: FONT, bold: true, color: { argb: "FFFFFFFF" } }; tp.fill = fl(NAVY); tp.border = border; tp.alignment = { horizontal: "right", vertical: "middle" };
+    const to = w4.getCell(tr, 4 + ms.length); to.value = totOwe; to.numFmt = '#,##0'; to.font = { name: FONT, bold: true, color: { argb: "FFFFFFFF" } }; to.fill = fl("FFB91C1C"); to.border = border; to.alignment = { horizontal: "right", vertical: "middle" };
+    w4.getColumn(1).width = 6; w4.getColumn(2).width = 30; ms.forEach((k, j) => w4.getColumn(3 + j).width = 13); w4.getColumn(3 + ms.length).width = 15; w4.getColumn(4 + ms.length).width = 15; }
+
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
@@ -1322,6 +1425,7 @@ document.addEventListener("click", async e => {
   else if (a === "att") act("setAttendance", { actId: S.selAct, items: [{ memId: t.dataset.m, att: t.dataset.v }] });
   else if (a === "allPresent") act("setAttendance", { actId: S.selAct, items: S.regs.filter(r => r.actId === S.selAct).map(r => ({ memId: r.memId, att: "co" })) }, "Đã đánh dấu có mặt");
   else if (a === "addWalk") { const v = $("#walkin").value; if (!v) return toast("Hãy chọn đoàn viên", true); act("setAttendance", { actId: S.selAct, items: [{ memId: v, att: "co" }] }, "Đã thêm"); }
+  else if (a === "feeCell") feeToggle(t.dataset.m, t.dataset.k);
   else if (a === "excel") exportExcel();
   else if (a === "newMem") modal(profileForm({ hoTen: "", email: "", sdt: "", ngaySinh: "", chucVu: "Đoàn viên", ngayVaoDoan: "", diaChi: "", gioiThieu: "", anh: "", nhom: "", trangThai: "Hoạt động", admin: false }, true, "Thêm đoàn viên"));
   else if (a === "editMem") modal(profileForm(memById(id), true, "Sửa hồ sơ đoàn viên"));
